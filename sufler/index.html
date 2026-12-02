@@ -346,12 +346,28 @@ h2{font-size:18px;margin:28px 0 10px;color:var(--accent)}
     camErr('');
     $('prompter').classList.add('cammode'); $('camBtn').textContent='✕ Без камеры'; applySettings();
     if(stream) return;
-    navigator.mediaDevices.getUserMedia({
-      video:{facingMode:'user',width:{ideal:3840},height:{ideal:2160},frameRate:{ideal:S.fps60?60:30,max:S.fps60?60:30}}, // ask for 4K 30/60fps; the browser gives the best the camera allows. // sensor (landscape) terms; iPhone rotates to portrait itself. Asking 1080x1920 made iOS crop a 9:16 strip = heavy zoom
-      audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}
-    }).then(function(st){
+    // Try settings in order. 60 fps: 4K60, then 1080p60, then 720p60; if the camera gives none of them, fall back to 4K30.
+    // Sizes are in sensor (landscape) terms; iPhone rotates to portrait itself (asking 1080x1920 made iOS crop a 9:16 strip = heavy zoom).
+    var AUD={echoCancellation:false,noiseSuppression:false,autoGainControl:false};
+    var tries = S.fps60 ? [[3840,2160,60],[1920,1080,60],[1280,720,60],[3840,2160,30]] : [[3840,2160,30]];
+    var lastErr=null;
+    function attempt(i){
+      if(i>=tries.length){ return Promise.reject(lastErr); }
+      var w=tries[i][0], h=tries[i][1], f=tries[i][2];
+      var vc={facingMode:'user',width:{ideal:w},height:{ideal:h},frameRate:(f===60?{min:55,ideal:60,max:60}:{ideal:30,max:30})};
+      if(f===60 && i<tries.length-1){ vc.width={min:Math.round(w*0.9),ideal:w}; }
+      return navigator.mediaDevices.getUserMedia({video:vc,audio:AUD}).then(function(st){
+        var fr=0; try{ fr=st.getVideoTracks()[0].getSettings().frameRate||0; }catch(e){}
+        if(f===60 && fr && fr<55 && i<tries.length-1){ st.getTracks().forEach(function(t){t.stop()}); return attempt(i+1); }
+        return st;
+      }).catch(function(err){ lastErr=err; if(err&&(err.name==='NotAllowedError'||err.name==='SecurityError')) throw err; return attempt(i+1); });
+    }
+    attempt(0).then(function(st){
       stream=st; var v=$('cam'); v.srcObject=st; v.play().catch(function(){});
-      v.onloadedmetadata=function(){ var fr=''; try{ fr=Math.round(st.getVideoTracks()[0].getSettings().frameRate||0); }catch(e){} $('camRes').textContent='Камера: '+v.videoWidth+'×'+v.videoHeight+(fr?', '+fr+' к/с':''); };
+      v.onloadedmetadata=function(){ var fr=''; try{ fr=Math.round(st.getVideoTracks()[0].getSettings().frameRate||0); }catch(e){}
+        var msg='Камера: '+v.videoWidth+'×'+v.videoHeight+(fr?', '+fr+' к/с':'');
+        if(S.fps60 && fr && fr<55) msg+=' (60 к/с камера не дала)';
+        $('camRes').textContent=msg; };
     }).catch(function(err){
       camErr('Нет доступа к камере или микрофону. Разрешите их для этого сайта в настройках браузера и нажмите «Камера» ещё раз. ('+(err&&err.name||err)+')');
       $('prompter').classList.remove('cammode'); $('camBtn').textContent='📷 Камера'; applySettings();
