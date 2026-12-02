@@ -150,6 +150,7 @@ h2{font-size:18px;margin:28px 0 10px;color:var(--accent)}
     <label>Линия <input id="line" type="range" min="10" max="60" step="5"><span class="val" id="lineV"></span></label>
     <label><input id="mirror" type="checkbox"> Зеркально</label>
     <label><input id="countdown" type="checkbox"> Отсчёт 3 с</label>
+    <label class="camOnly"><input id="fps60" type="checkbox"> 60 к/с</label>
     <button id="fsBtn">⛶ Во весь экран</button>
     <span class="camOnly" id="camRes" style="color:#aaa;font-size:13px"></span>
     </div>
@@ -165,7 +166,7 @@ h2{font-size:18px;margin:28px 0 10px;color:var(--accent)}
   function save(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 
   var S = load('sufler.settings',{});
-  var DEF={speed:5,size:(window.innerWidth<700?40:64),width:(window.innerWidth<700?100:80),line:30,mirror:false,countdown:true,cam:false,camSize:(window.innerWidth<700?30:44),strip:35,camLine:25};
+  var DEF={speed:5,size:(window.innerWidth<700?40:64),width:(window.innerWidth<700?100:80),line:30,mirror:false,countdown:true,fps60:false,cam:false,camSize:(window.innerWidth<700?30:44),strip:35,camLine:25};
   for(var k in DEF) if(S[k]===undefined) S[k]=DEF[k];
   function cam(){ return $('prompter').classList.contains('cammode'); }
   function fs(){ return cam()?S.camSize:S.size; }
@@ -346,7 +347,7 @@ h2{font-size:18px;margin:28px 0 10px;color:var(--accent)}
     $('prompter').classList.add('cammode'); $('camBtn').textContent='✕ Без камеры'; applySettings();
     if(stream) return;
     navigator.mediaDevices.getUserMedia({
-      video:{facingMode:'user',width:{ideal:3840},height:{ideal:2160},frameRate:{ideal:30,max:30}}, // ask for 4K 30fps; the browser gives the best the camera allows. // sensor (landscape) terms; iPhone rotates to portrait itself. Asking 1080x1920 made iOS crop a 9:16 strip = heavy zoom
+      video:{facingMode:'user',width:{ideal:3840},height:{ideal:2160},frameRate:{ideal:S.fps60?60:30,max:S.fps60?60:30}}, // ask for 4K 30/60fps; the browser gives the best the camera allows. // sensor (landscape) terms; iPhone rotates to portrait itself. Asking 1080x1920 made iOS crop a 9:16 strip = heavy zoom
       audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}
     }).then(function(st){
       stream=st; var v=$('cam'); v.srcObject=st; v.play().catch(function(){});
@@ -361,6 +362,10 @@ h2{font-size:18px;margin:28px 0 10px;color:var(--accent)}
     $('cam').srcObject=null; $('prompter').classList.remove('cammode'); $('camBtn').textContent='📷 Камера';
     if(!keepPref){ S.cam=false; } applySettings();
   }
+  $('fps60').checked=!!S.fps60;
+  $('fps60').onchange=function(){ S.fps60=this.checked; save('sufler.settings',S);
+    if(rec&&rec.state==='recording') return;
+    if(stream){ stream.getTracks().forEach(function(t){t.stop()}); stream=null; camOn(); } };
   $('camBtn').onclick=function(){ if(cam()){ stopRec(); camOff(); } else { S.cam=true; camOn(); } };
   function pickType(){
     var c=['video/mp4;codecs=avc1,mp4a','video/mp4','video/webm;codecs=vp9,opus','video/webm'];
@@ -373,7 +378,7 @@ h2{font-size:18px;margin:28px 0 10px;color:var(--accent)}
     var t=pickType(); if(t===null){ camErr('Этот браузер не умеет записывать видео. Снимайте камерой телефона, а суфлёр держите на ноутбуке.'); return; }
     chunks=[]; recType=t;
     var vs={}; try{ vs=stream.getVideoTracks()[0].getSettings()||{}; }catch(e){}
-    var px=(vs.width||1920)*(vs.height||1080), bps=Math.max(8000000,Math.min(45000000,Math.round(px*30*0.15)));
+    var px=(vs.width||1920)*(vs.height||1080), bps=Math.max(8000000,Math.min(60000000,Math.round(px*(vs.frameRate||30)*0.15)));
     try{ rec=new MediaRecorder(stream, t?{mimeType:t,videoBitsPerSecond:bps,audioBitsPerSecond:192000}:undefined); }
     catch(e){ rec=new MediaRecorder(stream); }
     rec.ondataavailable=function(e){ if(e.data&&e.data.size) chunks.push(e.data); };
