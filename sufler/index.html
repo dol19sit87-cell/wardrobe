@@ -237,7 +237,7 @@ h2{font-size:18px;margin:28px 0 10px;color:var(--accent)}
   function pxPerSec(){ return S.speed*S.speed*1.2 + S.speed*6; } // gentle at low values, fast at high
   function tick(t){
     if(!playing) return;
-    if(last) pos += pxPerSec()*(t-last)/1000;
+    if(last && !dragging) pos += pxPerSec()*(t-last)/1000;
     last=t; draw();
     if(pos>=maxPos()){ setPlaying(false); if(rec&&rec.state==='recording') setTimeout(stopRec,1500); return; }
     raf=requestAnimationFrame(tick);
@@ -285,7 +285,23 @@ h2{font-size:18px;margin:28px 0 10px;color:var(--accent)}
   };
   window.addEventListener('resize',function(){ if(!$('prompter').classList.contains('hidden')){ padTop(); draw(); } });
   $('viewport').addEventListener('wheel',function(e){ e.preventDefault(); pos += (S.mirror?1:1)*e.deltaY; draw(); },{passive:false});
-  $('viewport').addEventListener('click',togglePlay);
+  $('viewport').addEventListener('click',function(e){ if(dragMoved){ dragMoved=false; return; } togglePlay(); });
+  // drag the text with a finger (or mouse): works on pause and while it runs
+  var dragId=null, dragY=0, dragMoved=false, dragging=false;
+  function dragStart(e){ if(e.pointerType==='mouse'&&e.button!==0) return; dragId=e.pointerId; dragY=e.clientY; dragMoved=false; dragging=true; }
+  function dragMove(e){
+    if(!dragging||e.pointerId!==dragId) return;
+    var dy=e.clientY-dragY; if(!dragMoved && Math.abs(dy)<6) return;
+    if(!dragMoved){ dragMoved=true; try{ e.target.setPointerCapture(dragId); }catch(_){} }
+    dragY=e.clientY; pos-=dy; draw(); e.preventDefault();
+  }
+  function dragEnd(e){ if(e.pointerId!==dragId) return; dragging=false; dragId=null; last=0; }
+  ['viewport','cam'].forEach(function(id){
+    var el=$(id); el.style.touchAction='none';
+    el.addEventListener('pointerdown',dragStart);
+    el.addEventListener('pointermove',dragMove,{passive:false});
+    el.addEventListener('pointerup',dragEnd); el.addEventListener('pointercancel',dragEnd);
+  });
 
   document.addEventListener('keydown',function(e){
     if($('prompter').classList.contains('hidden')) return;
