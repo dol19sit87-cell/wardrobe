@@ -346,11 +346,11 @@ h2{font-size:18px;margin:28px 0 10px;color:var(--accent)}
     $('prompter').classList.add('cammode'); $('camBtn').textContent='✕ Без камеры'; applySettings();
     if(stream) return;
     navigator.mediaDevices.getUserMedia({
-      video:{facingMode:'user',width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}}, // sensor (landscape) terms; iPhone rotates to portrait itself. Asking 1080x1920 made iOS crop a 9:16 strip = heavy zoom
+      video:{facingMode:'user',width:{ideal:3840},height:{ideal:2160},frameRate:{ideal:30,max:30}}, // ask for 4K 30fps; the browser gives the best the camera allows. // sensor (landscape) terms; iPhone rotates to portrait itself. Asking 1080x1920 made iOS crop a 9:16 strip = heavy zoom
       audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}
     }).then(function(st){
       stream=st; var v=$('cam'); v.srcObject=st; v.play().catch(function(){});
-      v.onloadedmetadata=function(){ $('camRes').textContent='Камера: '+v.videoWidth+'×'+v.videoHeight; };
+      v.onloadedmetadata=function(){ var fr=''; try{ fr=Math.round(st.getVideoTracks()[0].getSettings().frameRate||0); }catch(e){} $('camRes').textContent='Камера: '+v.videoWidth+'×'+v.videoHeight+(fr?', '+fr+' к/с':''); };
     }).catch(function(err){
       camErr('Нет доступа к камере или микрофону. Разрешите их для этого сайта в настройках браузера и нажмите «Камера» ещё раз. ('+(err&&err.name||err)+')');
       $('prompter').classList.remove('cammode'); $('camBtn').textContent='📷 Камера'; applySettings();
@@ -372,12 +372,19 @@ h2{font-size:18px;margin:28px 0 10px;color:var(--accent)}
     if(!stream){ camErr('Сначала включите камеру.'); return; }
     var t=pickType(); if(t===null){ camErr('Этот браузер не умеет записывать видео. Снимайте камерой телефона, а суфлёр держите на ноутбуке.'); return; }
     chunks=[]; recType=t;
-    try{ rec=new MediaRecorder(stream, t?{mimeType:t,videoBitsPerSecond:8000000,audioBitsPerSecond:192000}:undefined); }
+    var vs={}; try{ vs=stream.getVideoTracks()[0].getSettings()||{}; }catch(e){}
+    var px=(vs.width||1920)*(vs.height||1080), bps=Math.max(8000000,Math.min(45000000,Math.round(px*30*0.15)));
+    try{ rec=new MediaRecorder(stream, t?{mimeType:t,videoBitsPerSecond:bps,audioBitsPerSecond:192000}:undefined); }
     catch(e){ rec=new MediaRecorder(stream); }
     rec.ondataavailable=function(e){ if(e.data&&e.data.size) chunks.push(e.data); };
     rec.onstop=function(){
       recBlob=new Blob(chunks,{type:(rec.mimeType||recType||'video/mp4').split(';')[0]});
-      var pb=$('playback'); pb.src=URL.createObjectURL(recBlob); $('saveBox').classList.remove('hidden'); $('bar').classList.remove('open');
+      var pb=$('playback'); pb.src=URL.createObjectURL(recBlob); $('bar').classList.remove('open');
+      // phone: open the save sheet right away (iPhone does not let a website save to Photos silently)
+      var f=null; try{ f=new File([recBlob],fileName(),{type:recBlob.type}); }catch(e){}
+      if(f && isPhone && navigator.canShare && navigator.canShare({files:[f]})){
+        navigator.share({files:[f]}).then(function(){ recBlob=null; pos=0; draw(); }).catch(function(){ $('saveBox').classList.remove('hidden'); });
+      } else $('saveBox').classList.remove('hidden');
     };
     rec.start(1000); recStart=Date.now();
     $('recBtn').textContent='■ Стоп'; $('recBtn').classList.add('on'); $('recDot').classList.add('on');
@@ -394,6 +401,7 @@ h2{font-size:18px;margin:28px 0 10px;color:var(--accent)}
     var ext=/mp4/.test(recBlob.type)?'mp4':'webm';
     return 'дубль '+d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+'-'+p(d.getMinutes())+'-'+p(d.getSeconds())+'.'+ext;
   }
+  var isPhone=/iPhone|iPad|Android/i.test(navigator.userAgent);
   $('saveVidBtn').onclick=function(){
     if(!recBlob) return;
     var f; try{ f=new File([recBlob],fileName(),{type:recBlob.type}); }catch(e){}
