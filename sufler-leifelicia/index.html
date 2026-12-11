@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>Суфлёр Ирины</title>
+<title>Суфлёр LEIFELICIA</title>
 <style>
 :root{--bg:#faf6f2;--card:#fff;--ink:#1d1a18;--muted:#7a6f68;--accent:#9a5a3c;--line:#eadfd6}
 *{box-sizing:border-box}
@@ -157,7 +157,7 @@ h2{font-size:18px;margin:28px 0 10px;color:var(--accent)}
   </div>
 </div>
 
-<script src="scripts.js?v=1795437228"></script>
+<script src="scripts.js?v=1796000000"></script>
 <script>
 (function(){
   var $ = function(id){return document.getElementById(id)};
@@ -165,7 +165,7 @@ h2{font-size:18px;margin:28px 0 10px;color:var(--accent)}
   function save(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 
   var S = load('sufler.settings',{});
-  var DEF={speed:5,size:(window.innerWidth<700?40:64),width:(window.innerWidth<700?100:80),line:30,mirror:false,countdown:true,cam:false,camSize:(window.innerWidth<700?30:44),strip:35,camLine:25};
+  var DEF={speed:5,size:(window.innerWidth<700?40:64),width:(window.innerWidth<700?100:80),line:30,mirror:false,countdown:true,fps60:false,cam:false,camSize:(window.innerWidth<700?30:44),strip:35,camLine:25};
   for(var k in DEF) if(S[k]===undefined) S[k]=DEF[k];
   function cam(){ return $('prompter').classList.contains('cammode'); }
   function fs(){ return cam()?S.camSize:S.size; }
@@ -237,7 +237,7 @@ h2{font-size:18px;margin:28px 0 10px;color:var(--accent)}
   function pxPerSec(){ return S.speed*S.speed*1.2 + S.speed*6; } // gentle at low values, fast at high
   function tick(t){
     if(!playing) return;
-    if(last) pos += pxPerSec()*(t-last)/1000;
+    if(last && !dragging) pos += pxPerSec()*(t-last)/1000;
     last=t; draw();
     if(pos>=maxPos()){ setPlaying(false); if(rec&&rec.state==='recording') setTimeout(stopRec,1500); return; }
     raf=requestAnimationFrame(tick);
@@ -285,7 +285,23 @@ h2{font-size:18px;margin:28px 0 10px;color:var(--accent)}
   };
   window.addEventListener('resize',function(){ if(!$('prompter').classList.contains('hidden')){ padTop(); draw(); } });
   $('viewport').addEventListener('wheel',function(e){ e.preventDefault(); pos += (S.mirror?1:1)*e.deltaY; draw(); },{passive:false});
-  $('viewport').addEventListener('click',togglePlay);
+  $('viewport').addEventListener('click',function(e){ if(dragMoved){ dragMoved=false; return; } togglePlay(); });
+  // drag the text with a finger (or mouse): works on pause and while it runs
+  var dragId=null, dragY=0, dragMoved=false, dragging=false;
+  function dragStart(e){ if(e.pointerType==='mouse'&&e.button!==0) return; dragId=e.pointerId; dragY=e.clientY; dragMoved=false; dragging=true; }
+  function dragMove(e){
+    if(!dragging||e.pointerId!==dragId) return;
+    var dy=e.clientY-dragY; if(!dragMoved && Math.abs(dy)<6) return;
+    if(!dragMoved){ dragMoved=true; try{ e.target.setPointerCapture(dragId); }catch(_){} }
+    dragY=e.clientY; pos-=dy; draw(); e.preventDefault();
+  }
+  function dragEnd(e){ if(e.pointerId!==dragId) return; dragging=false; dragId=null; last=0; }
+  ['viewport','cam'].forEach(function(id){
+    var el=$(id); el.style.touchAction='none';
+    el.addEventListener('pointerdown',dragStart);
+    el.addEventListener('pointermove',dragMove,{passive:false});
+    el.addEventListener('pointerup',dragEnd); el.addEventListener('pointercancel',dragEnd);
+  });
 
   document.addEventListener('keydown',function(e){
     if($('prompter').classList.contains('hidden')) return;
@@ -329,12 +345,27 @@ h2{font-size:18px;margin:28px 0 10px;color:var(--accent)}
     camErr('');
     $('prompter').classList.add('cammode'); $('camBtn').textContent='✕ Без камеры'; applySettings();
     if(stream) return;
-    navigator.mediaDevices.getUserMedia({
-      video:{facingMode:'user',width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30}}, // sensor (landscape) terms; iPhone rotates to portrait itself. Asking 1080x1920 made iOS crop a 9:16 strip = heavy zoom
-      audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}
-    }).then(function(st){
+    // Rodion 11.12: 4K 30 fps.
+    // Sizes are in sensor (landscape) terms; iPhone rotates to portrait itself (asking 1080x1920 made iOS crop a 9:16 strip = heavy zoom).
+    var AUD={echoCancellation:false,noiseSuppression:false,autoGainControl:false};
+    var tries = [[3840,2160,30]]; // Rodion 11.12: 4K 30 fps
+    var lastErr=null;
+    function attempt(i){
+      if(i>=tries.length){ return Promise.reject(lastErr); }
+      var w=tries[i][0], h=tries[i][1], f=tries[i][2];
+      var vc={facingMode:'user',width:{ideal:w},height:{ideal:h},frameRate:(f===60?{min:55,ideal:60,max:60}:{ideal:30,max:30})};
+      if(f===60 && i<tries.length-1){ vc.width={min:Math.round(w*0.9),ideal:w}; }
+      return navigator.mediaDevices.getUserMedia({video:vc,audio:AUD}).then(function(st){
+        var fr=0; try{ fr=st.getVideoTracks()[0].getSettings().frameRate||0; }catch(e){}
+        if(f===60 && fr && fr<55 && i<tries.length-1){ st.getTracks().forEach(function(t){t.stop()}); return attempt(i+1); }
+        return st;
+      }).catch(function(err){ lastErr=err; if(err&&(err.name==='NotAllowedError'||err.name==='SecurityError')) throw err; return attempt(i+1); });
+    }
+    attempt(0).then(function(st){
       stream=st; var v=$('cam'); v.srcObject=st; v.play().catch(function(){});
-      v.onloadedmetadata=function(){ $('camRes').textContent='Камера: '+v.videoWidth+'×'+v.videoHeight; };
+      v.onloadedmetadata=function(){ var fr=''; try{ fr=Math.round(st.getVideoTracks()[0].getSettings().frameRate||0); }catch(e){}
+        var msg='Камера: '+v.videoWidth+'×'+v.videoHeight+(fr?', '+fr+' к/с':'');
+        $('camRes').textContent=msg; };
     }).catch(function(err){
       camErr('Нет доступа к камере или микрофону. Разрешите их для этого сайта в настройках браузера и нажмите «Камера» ещё раз. ('+(err&&err.name||err)+')');
       $('prompter').classList.remove('cammode'); $('camBtn').textContent='📷 Камера'; applySettings();
@@ -356,12 +387,19 @@ h2{font-size:18px;margin:28px 0 10px;color:var(--accent)}
     if(!stream){ camErr('Сначала включите камеру.'); return; }
     var t=pickType(); if(t===null){ camErr('Этот браузер не умеет записывать видео. Снимайте камерой телефона, а суфлёр держите на ноутбуке.'); return; }
     chunks=[]; recType=t;
-    try{ rec=new MediaRecorder(stream, t?{mimeType:t,videoBitsPerSecond:8000000,audioBitsPerSecond:192000}:undefined); }
+    var vs={}; try{ vs=stream.getVideoTracks()[0].getSettings()||{}; }catch(e){}
+    var px=(vs.width||1920)*(vs.height||1080), bps=Math.max(8000000,Math.min(60000000,Math.round(px*(vs.frameRate||30)*0.15)));
+    try{ rec=new MediaRecorder(stream, t?{mimeType:t,videoBitsPerSecond:bps,audioBitsPerSecond:192000}:undefined); }
     catch(e){ rec=new MediaRecorder(stream); }
     rec.ondataavailable=function(e){ if(e.data&&e.data.size) chunks.push(e.data); };
     rec.onstop=function(){
       recBlob=new Blob(chunks,{type:(rec.mimeType||recType||'video/mp4').split(';')[0]});
-      var pb=$('playback'); pb.src=URL.createObjectURL(recBlob); $('saveBox').classList.remove('hidden'); $('bar').classList.remove('open');
+      var pb=$('playback'); pb.src=URL.createObjectURL(recBlob); $('bar').classList.remove('open');
+      // phone: open the save sheet right away (iPhone does not let a website save to Photos silently)
+      var f=null; try{ f=new File([recBlob],fileName(),{type:recBlob.type}); }catch(e){}
+      if(f && isPhone && navigator.canShare && navigator.canShare({files:[f]})){
+        navigator.share({files:[f]}).then(function(){ recBlob=null; pos=0; draw(); }).catch(function(){ $('saveBox').classList.remove('hidden'); });
+      } else $('saveBox').classList.remove('hidden');
     };
     rec.start(1000); recStart=Date.now();
     $('recBtn').textContent='■ Стоп'; $('recBtn').classList.add('on'); $('recDot').classList.add('on');
@@ -378,6 +416,7 @@ h2{font-size:18px;margin:28px 0 10px;color:var(--accent)}
     var ext=/mp4/.test(recBlob.type)?'mp4':'webm';
     return 'дубль '+d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+'-'+p(d.getMinutes())+'-'+p(d.getSeconds())+'.'+ext;
   }
+  var isPhone=/iPhone|iPad|Android/i.test(navigator.userAgent);
   $('saveVidBtn').onclick=function(){
     if(!recBlob) return;
     var f; try{ f=new File([recBlob],fileName(),{type:recBlob.type}); }catch(e){}
